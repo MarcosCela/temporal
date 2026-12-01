@@ -1,23 +1,5 @@
 package workflow
 
-// TestHistoryCacheSizeRepro compares, per test entry, the size the history cache charges with the
-// heap the entry retains, when history.cacheSizeBasedLimit is true.
-//
-// A test entry is a MutableStateImpl loaded from a persistence record, as the cache loads one on a
-// miss, wrapped in a ContextImpl. The charge is ContextImpl.ApproximateSize(), which the cache stores
-// for an entry. It counts proto wire bytes, plus 8 B per map entry. The retained heap is the
-// GC-settled live heap growth from holding N such entries, divided by N. It also includes per-object
-// Go overhead: pointers, structs, maps, strings, time.Time and similar Go representations, and
-// allocator rounding. The test does not insert entries into the LRU and does not measure the total
-// cache or process heap.
-//
-// The ratio varies by workflow shape: state made of many small entries is charged well below what
-// it retains, while payload-heavy state is charged about right. The test fails when an entry retains
-// more than maxHeapPerChargedByte times its charge, so it is expected to fail and only runs with
-// HISTORY_CACHE_SIZE_REPRO=1:
-//
-//	HISTORY_CACHE_SIZE_REPRO=1 go test -tags test_dep ./service/history/workflow/ -run TestHistoryCacheSizeRepro -v -count=1
-
 import (
 	"bytes"
 	"fmt"
@@ -51,9 +33,21 @@ import (
 // maxHeapPerChargedByte is how much more heap than charged an entry may retain before the test fails.
 const maxHeapPerChargedByte = 2.0
 
+// TestHistoryCacheSizeRepro shows that with history.cacheSizeBasedLimit=true the history cache
+// charges an entry much less than the heap the entry retains.
+//
+// For each workflow shape it loads mutable states the way the cache does on a miss, then compares:
+//   - charged: ContextImpl.ApproximateSize(), the size the cache stores for the entry
+//   - retained: live heap growth per entry after GC
+//
+// It fails if retained is more than 2x charged, and is skipped unless HISTORY_CACHE_SIZE_REPRO=1:
+//
+//	HISTORY_CACHE_SIZE_REPRO=1 go test -tags test_dep ./service/history/workflow/ -run TestHistoryCacheSizeRepro -v -count=1
+//
+// It does not use the LRU or measure total process heap.
 func TestHistoryCacheSizeRepro(t *testing.T) {
 	if os.Getenv("HISTORY_CACHE_SIZE_REPRO") != "1" {
-		t.Skip("expected to fail until the history cache charges real memory; set HISTORY_CACHE_SIZE_REPRO=1 to run")
+		t.Skip("expected to fail; set HISTORY_CACHE_SIZE_REPRO=1 to run")
 	}
 	controller := gomock.NewController(t)
 	config := tests.NewDynamicConfig()
